@@ -1,0 +1,727 @@
+
+You said:
+https://docs.livekit.io/agents/build/vision/#video-frames
+
+lihat bro, samakan dengan fitur gemini live
+ChatGPT said:
+Baik — saya sudah membaca dokumentasi LiveKit Agents (“Vision” section) tentang fitur video frames dan live video input. 
+LiveKit docs
+
+Sekarang kita bisa menyamakan / mendorong agar fiturnya mirip dengan Gemini Live — berikut ringkasan fitur LiveKit + apa yang perlu disesuaikan untuk mencapai “fitur Gemini Live”.
+
+✅ Fitur yang sudah ada di LiveKit Vision
+Mendukung input gambar statis (via ImageContent, dari URL, base64, atau frame video). 
+LiveKit docs
+
+Mendukung “sampled video frames” dalam pipeline STT-LLM-TTS: artinya video diambil beberapa frame secara berkala dan dimasukkan ke konteks agent. 
+LiveKit docs
+
+Mendukung “live video input” (realtime model) bila memakai model yang mendukung video seperti Gemini Live atau OpenAI Realtime API. 
+LiveKit docs
+
+Ada pengaturan seperti video_enabled=True, sampling frame rate default (1 frame/second speaking, 1 frame/3 seconds tidak berbicara) dan ukuran maksimum 1024x1024 JPEG. 
+LiveKit docs
+
+⚠️ Fitur yang perlu disamakan/mendekati Gemini Live
+Untuk menjadi “mirip atau setara dengan Gemini Live”, berikut poin‐yang perlu diperhatikan dan, kalau belum, kita harus implementasikan atau atur:
+
+Realtime video model
+
+Gemini Live adalah model realtime yang memang dilatih untuk video, bukan hanya sekadar sampling frame. LiveKit sudah mendukung “live video input” via realtime model. Tetapi kita harus memastikan kita pakai model yang support video secara real (bukan hanya LLM teks + gambar).
+
+Jadi: pastikan kita menggunakan llm=google.realtime.RealtimeModel(...) atau model yang setara. Contoh di dokumentasi:
+
+class VideoAssistant(Agent):
+    def __init__(self):
+        super().__init__(
+            instructions="You are a helpful voice assistant with live video input from your user.",
+            llm=google.realtime.RealtimeModel(
+                voice="Puck",
+                temperature=0.8,
+            ),
+        )
+LiveKit docs
+
+Jika kita belum punya akses ke model realtime, maka kemampuan “live video” akan terbatas.
+
+Frame rate dan latensi rendah
+
+Gemini Live diharapkan memberikan respons yang cepat terhadap video (gerakan, ekspresi, objek bergerak). Harus mengatur sampling atau (jika model mendukung) continuous frame streaming, bukan hanya snapshot setiap beberapa detik.
+
+Di LiveKit kita bisa override video_sampler pada AgentSession untuk control lebih lanjut. 
+LiveKit docs
+
+Implementasi ideal: tinggal terus menerus (atau sangat cepat) membaca track video pengguna, dan feed ke agent.
+
+Pemahaman konteks gerakan / temporal
+
+Model yang hanya menerima gambar statis atau sampling jarang, maka pemahaman gerakan / konteks temporal akan terbatas. Gemini Live bisa mengerti video sebagai video (frame to frame).
+
+Jadi perlu: model + konfigurasi yang support “video” bukan hanya “image per turn”. Pastikan agent diberi konteks bahwa frames tersebut adalah bagian dari video. Mungkin perlu menyimpan beberapa frame history, atau feed video stream secara realtime.
+
+Integrasi UI/Frontend untuk streaming video ke agent
+
+Pastikan frontend (web/mobile) mengirim track video pengguna ke room (kamera, screen share) dengan video_enabled=True. 
+LiveKit docs
+
+Pastikan agent membaca rtc.VideoStream(track) dan men-buffer frames seperti di contoh. 
+LiveKit docs
+
+Ukuran/pemrosesan frame yang optimal
+
+Sesuai docs, default size 1024×1024 JPEG. Bisa konfigurasi inference_width/inference_height atau via encode method. 
+LiveKit docs
+
+Untuk performa realtime, perlu optimisasi ukuran dan sampling agar latensi tetap rendah.
+
+🔧 Rencana implementasi agar mencapai “fitur Gemini Live” di LiveKit
+Berikut langkah-kerja yang saya sarankan agar sistem Anda (frontend + backend) “mendekati” Gemini Live mode, menggunakan LiveKit:
+
+Pilih model realtime
+Pastikan backend agent menggunakan model realtime yang support video (misalnya google.realtime.RealtimeModel, atau model lain yang setara).
+Atur llm ketika membuat Agent.
+
+Enable video input
+Di sesi agent:
+
+await session.start(
+  agent=VideoAssistant(),
+  room=ctx.room,
+  room_input_options=RoomInputOptions(
+    video_enabled=True,
+    # atau video_sampler custom
+  ))
+Frontend: publish video track
+Dari aplikasi React/Android/web: publish kamera atau screen sharing track ke room agar agent mendapatnya.
+
+In agent: buffer video frames continuously
+Adaptasi contoh docs: gunakan rtc.VideoStream(track) dan async task untuk membaca frames dan menyimpan latest_frame. Kemudian tiap turn user, tambahkan ImageContent(image=self._latest_frame) ke new_message.content. 
+LiveKit docs
+
+Jika kita mau lebih kuat: bisa ambil beberapa frame history dan feed ke model.
+
+Configure sampling / frame rate
+Atur video_sampler pada AgentSession untuk sampling yang lebih sering jika diperlukan (misalnya 5-10 fps) atau terus streaming jika model mendukung.
+
+Optimize size / encoding
+Gunakan encode(..., ResizeOptions(width=?, height=?, strategy="scale_aspect_fit")) untuk mengatur ukuran frame agar tidak terlalu besar. 
+LiveKit docs
+
+Pertimbangkan jaringan / latency.
+
+Interpretation and response
+Pastikan agent instructions mencakup “you are a video aware assistant” dan mampu mendeteksi objek, ekspresi, perubahan di video (jika model mendukung). Jika model belum support konteks temporal full, tetap beri prompt agar memperhatikan gambar/video.
+
+Jika kamu mau, saya bisa siapkan potongan kode (sample) lengkap untuk implementasi LiveKit + Gemini Live style video agent dalam backend Python + frontend React. Mau saya buat?
+
+You said:
+lalu untuk ai dapat memahami tentang gambar yang dikirim dan barengan dengan voice user itu gimana?
+ChatGPT said:
+Untuk membuat AI bisa memahami gambar bersamaan dengan voice (suara) user secara realtime, seperti gaya Gemini Live, kamu harus menggabungkan tiga alur:
+
+✅ (1) Audio Input → STT → LLM
+✅ (2) Video Frames / Gambar → Vision → LLM
+✅ (3) LLM Realtime → respons suara + konten lainnya
+
+LiveKit sudah menyediakan infrastruktur untuk menggabungkan semua itu secara paralel.
+
+Di bawah ini saya jelaskan cara kerjanya, alur datanya, dan contoh implementasi supaya AI bisa memahami maksud suara + melihat apa yang terjadi di kamera secara bersamaan.
+
+✅ 1. Cara Kerja: Penyatuan Audio + Video → AI Realtime
+Saat user berbicara sambil memperlihatkan sesuatu di kamera:
+
+✅ AUDIO FLOW
+User bicara
+
+Audio stream dikirim ke LiveKit
+
+LiveKit/LLM melakukan Speech-to-Text secara realtime
+
+Teks ini menjadi bagian dari message ke LLM
+
+✅ VIDEO FLOW
+Kamera user mengirim track video ke LiveKit
+
+Agent mengambil frame setiap X ms
+
+Frame di-encode jadi JPEG kecil
+
+Frame disisipkan sebagai ImageContent di pesan LLM
+
+LLM menerima pesan seperti:
+
+User says: "Bro ini apa ya?"
+<binary image frame>
+✅ LLM Menggabungkan Keduanya
+Model realtime (Gemini Live / OpenAI Realtime / lainnya) menerima 1 combined message yang berisi:
+
+transkrip suara user
+
+gambar dari kamera
+
+konteks percakapan sebelumnya
+
+Hasilnya AI bisa menjawab:
+
+“Ini obeng bintang. Kamu sedang menunjuk bagian ujungnya.”
+“Sepertinya kamu tersenyum, apakah ada yang menyenangkan?”
+“Kotaknya jatuh di meja sebelah kanan layar kamu.”
+
+Inilah cara menyatukan voice + vision.
+
+✅ 2. Implementasi di LiveKit (Python Agent)
+✅ Step A — menangkap video frame
+from livekit.agents import Agent, JobContext, ln
+from livekit.agents.multimodal import Image, ImageContent, ResizeOptions
+from livekit.rtc import VideoStream
+import asyncio
+
+class MyVideoVoiceAgent(Agent):
+    latest_frame = None
+
+    def __init__(self):
+        super().__init__(
+            instructions="You can see live video and hear the user. "
+                         "Use both to understand the user's intent.",
+            llm=google.realtime.RealtimeModel(
+                voice="Puck",
+                temperature=0.6,
+            )
+        )
+
+    async def on_ready(self, ctx: JobContext):
+        @ctx.room.on_track_subscribed
+        async def on_subscribed(track, publication, participant):
+            if track.kind == "video":
+                vs = VideoStream(track)
+                asyncio.create_task(self._capture_frames(vs))
+
+    async def _capture_frames(self, vs: VideoStream):
+        async for frame in vs:
+            self.latest_frame = frame
+✅ Step B — saat user bicara → masukkan frame ke LLM
+    async def on_user_speech(self, msg):
+        # input audio sudah otomatis jadi text oleh model realtime  
+        if self.latest_frame:
+            img = Image.from_video_frame(self.latest_frame).encode(
+                ResizeOptions(width=512, height=512, strategy="scale_aspect_fit")
+            )
+            msg.content.append(ImageContent(image=img))
+
+        # Kirim ke LLM
+        await self.llm.generate(msg)
+Dengan pola ini:
+
+✅ Suara user → otomatis menjadi teks
+✅ Frame kamera → disisipkan sebagai image
+✅ LLM mengerti keduanya
+
+✅ 3. Di Frontend (Flutter)
+Kamu cukup:
+
+✅ publish kamera:
+
+await room.localParticipant!.setCameraEnabled(true);
+✅ publish mic:
+
+await room.localParticipant!.setMicrophoneEnabled(true);
+Tidak perlu proses ekstra di Flutter.
+LiveKit akan mengalirkannya ke Agent secara otomatis.
+
+✅ 4. Hasil kemampuan AI setelah digabungkan
+Setelah audio+video diproses bersamaan:
+
+✅ AI bisa melihat gesture/objek
+“Kamu menunjuk ke botol air warna biru.”
+
+“Kertas di tangan kiri kamu itu nota belanja.”
+
+✅ AI bisa menyesuaikan respons berdasarkan ekspresi
+“Kamu terlihat bingung, mau saya jelaskan ulang?”
+
+✅ AI bisa melakukan multi-modal context secara realtime
+“Seperti di video, kabel yang kamu pegang itu USB-C.”
+
+“Dari suara kamu, sepertinya kamu sedang berbicara di tempat yang ramai.”
+
+Ini sudah sangat mirip Gemini Live.
+
+✅ Mau saya buatkan contoh lengkap:
+✅ Python backend (LiveKit Agent + Gemini Realtime)
+✅ Flutter frontend (kamera + mic + UI)
+✅ Full pipeline audio+video live
+
+Kalau mau, bilang saja: “Buatkan contoh lengkapnya bro”.
+
+You said:
+pisahkan mana yang urusan front end (yang menrurutmu bisa di atasi flutter) dengan backend 
+ChatGPT said:
+Sip, bro. Ini aku pisahkan secara sangat jelas:
+✅ Mana yang harus dikerjakan frontend (Flutter)
+✅ Mana yang harus dikerjakan backend (LiveKit Agent + LLM realtime)
+
+Tujuan:
+AI bisa memahami suara + gambar (video frames) secara realtime seperti Gemini Live.
+
+✅ 1. FRONTEND (Flutter) – semua yang jadi tugas kamu
+Frontend tidak melakukan pemrosesan AI.
+Tugasnya hanya mengirim mic + kamera ke LiveKit room.
+
+✅ A. Connect ke LiveKit Room
+final room = Room();
+await room.connect("LIVEKIT_SERVER_URL", token);
+✅ B. Nyalakan kamera
+await room.localParticipant!.setCameraEnabled(true);
+✅ C. Nyalakan microphone
+await room.localParticipant!.setMicrophoneEnabled(true);
+✅ D. (Opsional) Tampilkan preview kamera ke user
+VideoTrackWidget(
+  room.localParticipant!.getTrack(TrackSource.camera)!,
+)
+✅ E. Kirim audio & video track ke backend melalui LiveKit
+Flutter tidak memproses video frame, tidak melakukan STT, tidak melakukan encoding.
+
+Flutter hanya:
+
+✅ Publish video track
+✅ Publish audio track
+✅ Kirim ke room
+✅ Terima audio TTS dari AI (dari backend)
+
+Kesimpulan Frontend:
+Flutter tugasnya cuma stream kamera + mic → LiveKit.
+Tidak butuh frame processing atau vision model sama sekali.
+
+✅ 2. BACKEND (LiveKit Agent + LLM Realtime)
+Semua kemampuan “AI melihat” dan “AI mendengar” dilakukan di backend.
+
+✅ Backend tugasnya:
+1. Subscribe ke video track
+Baca video dari user:
+
+@ctx.room.on_track_subscribed
+async def on_subscribed(track, publication, participant):
+    if track.kind == "video":
+        vs = VideoStream(track)
+        asyncio.create_task(self._capture_frames(vs))
+2. Capture frame (ambil gambar tiap detik / realtime)
+async def _capture_frames(self, vs: VideoStream):
+    async for frame in vs:
+        self.latest_frame = frame
+3. Lakukan speech-to-text (LLM realtime)
+LLM seperti Gemini Live / OpenAI Realtime sudah otomatis melakukan STT.
+
+Ketika ada user berbicara:
+
+async def on_user_speech(self, msg):
+    ...
+    await self.llm.generate(msg)
+4. Gabungkan text hasil STT + video frame jadi input LLM
+if self.latest_frame:
+    img = Image.from_video_frame(self.latest_frame).encode(
+        ResizeOptions(width=512, height=512)
+    )
+    msg.content.append(ImageContent(image=img))
+5. Kirim ke model (LLM realtime)
+await self.llm.generate(msg)
+6. Kirim kembali output suara (TTS) ke user
+LLM realtime (Gemini / OpenAI) akan memberikan audio yang siap diputar.
+
+✅ Bagian mana yang Flutter tidak perlu kerjakan?
+❌ Tidak perlu encode frame
+❌ Tidak perlu ambil frame manual
+❌ Tidak perlu detect gesture
+❌ Tidak perlu STT
+❌ Tidak perlu TTS
+❌ Tidak perlu inferensi LLM vision
+
+Semua ini dikerjakan oleh backend (LiveKit Agent + model AI).
+
+✅ Perbandingan singkat biar makin jelas
+Fitur	Flutter (Frontend)	Backend (Agent + Model)
+Kirim video (kamera)	✅	❌
+Kirim audio (mic)	✅	❌
+Encode frame	❌	✅
+Sampling frame	❌	✅
+Vision (objek, gesture, ekspresi)	❌	✅
+Speech-to-text	❌	✅
+Decision-making LLM	❌	✅
+Generate voice (TTS)	❌	✅
+Kirim suara kembali	✅ play audio	✅ generate audio
+Menjalankan model realtime	❌	✅
+✅ Kesimpulan super singkat
+✅ Flutter → hanya komunikasi (kamera + mic + playback audio)
+✅ Backend → semua AI (vision, STT, reasoning, TTS)
+Kalau kamu mau, aku bisa:
+
+✅ Buat struktur folder project untuk Flutter + LiveKit backend
+✅ Buat contoh kode Flutter lengkap
+✅ Buat backend Python lengkap (Vision + Audio input)
+
+Tinggal bilang: “Buatkan contoh lengkap fullstack-nya bro”
+
+You said:
+no kita bahas bahas dulu aja sampai jadi kayak gemini live pokoknya cari referensi yang mendukung ini pokoknya
+ChatGPT said:
+Oke bro — berikut beberapa referensi penting yang mendukung konsep “AI bisa melihat + mendengar + merespon secara realtime”, seperti yang kita mau capai, plus catatan-apa yang bisa kita adaptasi ke sistem kita sendiri. Kita bahas satu-persatu.
+
+📚 Referensi & highlight
+Gemini Live oleh Google
+
+Gemini Live memungkinkan pengguna “talk naturally with AI … or share a pic, video or file and get real-time, spoken responses.” 
+Gemini
++1
+
+Gemini Live dengan camera + screen sharing: “Now you can share your phone’s camera to get help with anything you’re looking at.” 
+Gemini
++2
+Android
++2
+
+Model API “Live API” yang mendukung low-latency bidirectional voice and video interactions. 
+Google AI for Developers
++1
+
+“Video understanding” dokumentasi menyebut bahwa model Gemini dapat process both the audio track and visual frames untuk transcribe video + provide visual descriptions. 
+Google AI for Developers
+
+→ Takeaway: Sistem yang kita targetkan sudah sangat nyata di industri — kita punya bukti fitur full‐multimodal (audio + vision) real time.
+
+LiveKit Agents framework
+
+LiveKit Agents framework memungkinkan “your agent the ability to see images and live video.” 
+LiveKit docs
++1
+
+Vision integrasi: “LiveKit Agents supports image input from URL or from realtime video frames.” 
+LiveKit docs
+
+Docs “Receiving and publishing tracks” memberitahu bagaimana menerima video tracks via LiveKit. 
+LiveKit docs
+
+→ Takeaway: LiveKit memberikan infrastruktur yang kita butuh untuk menangani video + audio + integrasi ke agent secara realtime.
+
+Tutorial & artikel pendukung
+
+Artikel “Building a Real-time AI Chatbot with Vision and Voice Capabilities using OpenAI, LiveKit and Deepgram” menunjukkan bahwa integrasi audio+vision real‐time sudah dilakukan. 
+DigitalOcean
+
+Blog “Building Multimodal AI Agents: Vision, Speech and Memory” juga membahas arsitektur multimodal. 
+Medium
+
+→ Takeaway: Ada banyak referensi teknis yang bisa kita adaptasi.
+
+🔍 Kriteria fitur yang kita harus dukung (berdasarkan referensi)
+Dari referensi di atas, berikut fitur utama yang sistem kita harus punya untuk “mirip Gemini Live”:
+
+Input kamera (video frames) + input audio mikrofon (voice) secara bersamaan.
+
+Model menerima audio + visual + teks (voice → teks) sebagai input.
+
+Streaming atau sambungan low latency (tidak batch offline).
+
+Model merespon dengan suara (TTS) atau teks, berbicara secara natural.
+
+UI/UX: pengguna bisa menunjuk kamera ke objek/scene, bicara secara natural; AI mengerti konteks visual + suara.
+
+Handling video frames: sampling, encode, sinkronisasi dengan audio.
+
+Infrastruktur: WebRTC (untuk video/audio live), Agent framework (untuk backend), model yang mendukung multimodal live.
+
+Latensi dan experience: harus cukup responsif supaya terasa “live”.
+
+🛠 Apa yang perlu kita lihat secara teknis agar bisa dicapai
+Beberapa poin teknis yang harus kita pastikan:
+
+Cara mengambil frame video secara realtime: LiveKit menyediakan VideoFrame class. 
+LiveKit docs
+
+Cara menyisipkan frame ke model: LiveKit docs menunjukkan bahwa video frames bisa diberikan ke ChatContext. 
+LiveKit docs
++1
+
+Model yang mendukung audio+video+text dalam mode live: Gemini Live API. 
+Google AI for Developers
++1
+
+Cara publish/publish tracks (video + audio) lewat LiveKit SDK. 
+LiveKit docs
++1
+
+Memastikan latensi dan sampling rate: Video understanding docs menyebut “the model samples the video at a rate of 1 frame per second” sebagai contoh. 
+Google AI for Developers
+
+Backend agent framework yang bisa mendengarkan audio + video streams, mengenali suara, dan menyisipkan gambar ke chat context.
+
+✅ Langkah berikutnya yang kita bisa lakukan dulu
+Sebelum langsung coding, kita bisa lakukan hal‐ini untuk memperkuat pondasi:
+
+Buat diagram alur data: bagaimana video & audio dari frontend → LiveKit room → backend agent → model → response → frontend.
+
+Identifikasi model API yang akan kita pakai (misalnya Gemini Live API atau alternatif). Pastikan mekanisme streaming audio+video.
+
+Tentukan sampling strategy: seberapa sering kita ambil frame video, bagaimana sinkronisasi dengan suara.
+
+Buat prototipe kecil: hanya dengan video saja dulu atau audio+video saja tanpa UI kompleks — untuk verifikasi bahwa video + audio bisa di-feed ke agent.
+
+Rencanakan fallback atau degradasi: jika video tidak tersedia (hanya audio), sistem masih jalan; jika audio tidak, hanya vision.
+
+Buat daftar persyaratan frontend: kamera track, mic track, UI status (on/off), preview.
+
+Buat daftar persyaratan backend: menerima track, sampling, feed ke model, generate response TTS, publish response.
+
+Kalau kamu setuju, saya bisa cari dokumentasi teknis penuh — seperti API detail Gemini Live (end-points, streaming specs) + contoh kode lengkap LiveKit + model vision + audio secara real time — lalu kita susun spesifikasi teknis internal (untuk backend + frontend) sebagai blueprint. Mau saya cari?
+
+You said:
+oke buatkan tetapin JANGAN LANGSUNG KE code bro
+ChatGPT said:
+Sip bro — kita tetapin dulu pondasi & spesifikasi lengkap sistem supaya nanti tinggal coding tanpa bingung.
+Ini versi high-level, sangat jelas, tanpa kode.
+
+✅ 1. Tujuan Sistem (Mirip Gemini Live)
+AI harus dapat:
+
+✅ 1. Mendengar suara user (audio → STT → LLM)
+✅ 2. Melihat apa yang user tunjuk lewat kamera (video frames → Vision → LLM)
+✅ 3. Merespon kembali dalam bentuk suara (TTS → audio stream)
+✅ 4. Berjalan realtime (low latency)
+✅ 5. Menggabungkan pengertian audio + visual ke dalam 1 konteks
+Contoh skenario target:
+
+User: “Bro ini apa ya?” (sambil menyorot kamera ke objek)
+AI: “Itu obeng plus warna merah. Mau tahu cara pakainya?”
+
+✅ 2. Arsitektur System Level Overview (tanpa kode)
+[ Flutter Frontend ]
+   | (publish audio + video)
+   V
+[ LiveKit Room ]
+   | (routing media tracks)
+   V
+[ LiveKit Agent Backend ]
+   |---- Audio → STT (oleh model realtime)
+   |---- Video → frame sampler → Vision
+   V
+[ Multimodal Realtime LLM ]
+   | (reasoning + combine vision + audio)
+   V
+[ TTS Output ]
+   | (stream audio)
+   V
+[ Flutter Frontend ] (play audio)
+✅ 3. Tugas yang sudah FIX dibagi:
+✅ A. FRONTEND (Flutter)
+Frontend HARUS melakukan hal ini:
+
+1. Mengaktifkan kamera (video track)
+Kirim video kontinu ke LiveKit Room via WebRTC.
+
+2. Mengaktifkan microphone (audio track)
+Kirim audio ke LiveKit Room.
+
+3. Menampilkan:
+Preview kamera lokal.
+
+Status koneksi ("Listening..." / "Processing..." / "Speaking...").
+
+Output suara dari AI (via audio player/stream).
+
+4. Tidak memproses AI sama sekali
+⚠️ Tidak boleh STT, Vision, TTS, encoding frame, reasoning — semuanya backend.
+
+✅ B. BACKEND (LiveKit Agent)
+Backend ini yang bekerja berat:
+
+1. Subscribe to video tracks
+Menerima track kamera dari Flutter via LiveKit.
+
+2. Video Frame Sampling
+Ambil frame secara periodik: misal 1 fps–5 fps.
+
+Resize/encode frame.
+
+Simpan satu atau beberapa frame terbaru.
+
+3. Subscribe to audio tracks
+Menerima suara user realtime.
+
+4. STT otomatis (oleh realtime LLM)
+Ketika user bicara, LLM realtime mendeteksi speech event → menghasilkan teks.
+
+5. Menggabungkan:
+Teks (hasil STT)
+
+Frame video terbaru (Vision)
+→ Menjadi input pesan tunggal ke LLM.
+
+6. Reasoning Multimodal
+LLM harus menerima 3 hal sekaligus:
+
+apa yang user katakan
+
+apa yang user tunjukkan
+
+konteks percakapan
+
+Ini adalah inti “Gemini Live”.
+
+7. TTS ke audio stream
+LLM realtime menghasilkan suara → dikirim ke Room → frontend.
+
+✅ C. MODEL / LLM
+LLM harus memiliki kemampuan:
+
+✅ menerima audio stream
+✅ menerima visual (image frame)
+✅ reasoning multimodal
+✅ mengeluarkan audio (TTS) realtime
+✅ latensi rendah
+
+Kandidat:
+
+Google Gemini Live API (yang paling mirip asli)
+
+OpenAI Realtime Vision
+
+Anthropic Realtime Claude Vision
+
+Setiap model harus support:
+
+STT internal
+
+Vision frame input
+
+Streaming output audio
+
+✅ 4. Alur Data Detail (Step-by-Step)
+1. User berbicara sambil menunjuk kamera
+→ Flutter mengirim video + audio ke LiveKit.
+
+2. LiveKit Backend menerima track
+→ Agent mendaftarkan “on_track_subscribed”.
+
+3. Video processing
+Agent membaca frame dari VideoStream.
+
+Menyimpan frame terbaru.
+
+Jika diperlukan: maintain ring-buffer frame history.
+
+4. Ketika user bicara:
+LLM realtime memicu event speech_started → speech_committed.
+
+Di proses itu:
+
+Teks STT dihasilkan → transcript
+
+Frame terbaru “disisipkan” ke message
+
+AI menerima input multimodal:
+
+User said: "Bro ini apa ya?"
+Image: [frame dari kamera]
+5. AI menjawab
+LLM memproses konteks lengkap:
+
+visual
+
+teks
+
+history
+
+instructions
+
+AI menghasilkan:
+
+respon teks (optional)
+
+respon suara (audio chunks realtime)
+
+6. Audio dikirim ke frontend
+Flutter menerima audio stream dan memutarnya.
+
+✅ 5. Behavior Penggabungan Vision + Audio (yang harus dibuat)
+AI harus bisa merespon seperti contoh-contoh berikut:
+
+✅ Situasi: user tidak bicara, hanya menunjuk kamera
+AI tidak merespon sampai user bicara — NATURAL.
+
+✅ Situasi: user bicara + kamera melihat objek
+AI bisa:
+
+mengidentifikasi objek
+
+mengetahui gesture
+
+menyimpulkan konteks dari suara + gambar
+
+memberikan respon natural
+
+✅ Situasi: user bicara cepat
+AI harus:
+
+melakukan STT sambil frame capture berjalan
+
+tidak kehilangan konteks visual
+
+✅ Situasi: user bergerak cepat
+Frame sampling harus:
+
+cukup cepat sehingga AI lihat perubahan
+
+tapi tidak terlalu berat sehingga latency naik
+
+TARGET:
+
+1–3 fps untuk cue vision
+
+60–200ms audio latency
+
+✅ 6. Requirement yang harus disusun sebelum coding
+✅ FRONTEND REQUIREMENTS
+Kamera ON
+
+Mic ON
+
+Play voice output
+
+UI status (“Thinking…”, “Listening…”)
+
+✅ BACKEND REQUIREMENTS
+Track listener
+
+Frame sampler
+
+Message composer (STT + Vision)
+
+Call LLM API realtime
+
+Stream audio output
+
+✅ MODEL REQUIREMENTS
+Vision input (single images from frames)
+
+Audio input (streaming STT)
+
+Output voice
+
+Low latency streaming
+
+✅ 7. Checklist Sebelum Coding (Final)
+Bagian	Siap?	Catatan
+Arsitektur sudah jelas	✅	
+Flow audio/video → agent → LLM → TTS	✅	
+Pembagian tugas FE/BE	✅	
+Penentuan model (Gemini Live / OpenAI Realtime)	⏳	perlu kamu putuskan
+Format frame input (JPEG, 512px)	✅	
+Sampling FPS	✅	rekomendasi 1–3 fps
+Audio routing kembali ke FE	✅	
+UX interaksi natural	✅	
+✅ Apa berikutnya?
+Kita bisa lanjutkan ke:
+
+✅ Spesifikasi lebih rinci backend (tanpa kode dulu)
+✅ Atau spesifikasi frontend UI/UX
+✅ Atau memilih model LLM yang mau dipakai
+
+Mau lanjut ke bagian mana dulu bro?
